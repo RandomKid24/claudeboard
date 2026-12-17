@@ -1,0 +1,11 @@
+{
+  "name": "claudeboard",
+  "version": "1.0.0",
+  "description": "A Claude Code skill that opens a chalkboard panel on the right side of your screen and writes on it in animated chalk.",
+  "bin": { "claudeboard": "bin/install.js" },
+  "files": ["bin", "chalkboard"],
+  "engines": { "node": ">=16.7" },
+  "keywords": ["claude-code", "skill", "chalkboard", "blackboard", "agent-skill"],
+  "repository": { "type": "git", "url": "git+https://github.com/RandomKid24/claudeboard.git" },
+  "license": "MIT"
+}
