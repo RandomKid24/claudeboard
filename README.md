@@ -1,33 +1,49 @@
 # Claudeboard
 
-A [Claude Code](https://claude.com/claude-code) skill that opens a **real blackboard** on the right side of your screen and **writes on it in chalk**, letter by letter, while Claude works.
+A [Claude Code](https://claude.com/claude-code) skill that opens a **black chalkboard** on the right side of your screen and **writes on it in chalk**, letter by letter, while Claude works.
 
-Ask for "put the login and password on the board" and a chalkboard window docks to the right of your screen. A chalk stick moves across it, writes each letter by hand, leaves dust, and an eraser wipes it clean when you are done.
+Ask for "put the login and password on the board" and the board docks to the right of your screen. A chalk stick writes each letter by hand, the stick wears down as it writes, and when you are done a duster wipes the board clean.
 
 <p align="center">
-  <img src="docs/img/demo.gif" alt="Claude writing a login on the chalkboard" width="420">
+  <img src="docs/img/demo.gif" alt="Claude writing a login on the chalkboard, swapping chalk, then wiping the board with the duster" width="420">
 </p>
 
-## Screenshots
+## What makes it feel real
+
+- **Black slate, no chrome.** The whole window is the board. A slim ledge at the bottom holds the chalk and the duster.
+- **Chalk that gets used up.** The stick is drawn in the colour it is writing, and it gets shorter with every letter and line. The pieces on the ledge show how much is left of each.
+- **New chalk when it runs out.** A worn stub is tossed, and Claude walks back to the ledge for a fresh piece. Changing colour works the same way: the current chalk goes back and another is picked up.
+- **A 3D duster.** A wooden block with a felt pad rests on the ledge. On `clear` it is lifted off, wipes the board in rows, leaves a faint smudge and a cloud of chalk dust, and goes back to the ledge.
+- **Chalk texture.** Letters are grainy and slightly uneven, and underlines and boxes are drawn as rough chalk strokes.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/board-login.jpg" alt="Login details, a command, a numbered list and a box on the green board"></td>
-    <td width="50%"><img src="docs/img/board-writing.jpg" alt="The chalk stick writing a password on the board"></td>
+    <td width="50%"><img src="docs/img/board-login.jpg" alt="A login, a command, a numbered list and a box on the black board, with chalk and the duster on the ledge"></td>
+    <td width="50%"><img src="docs/img/board-writing.jpg" alt="The chalk stick writing a password"></td>
   </tr>
   <tr>
     <td align="center"><sub>Logins, commands, lists and boxes, all in chalk</sub></td>
-    <td align="center"><sub>The stick writes live, with a chalk-drawn frame</sub></td>
+    <td align="center"><sub>The stick writes live</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/img/board-eraser.jpg" alt="The eraser sweeping the board clean"></td>
-    <td><img src="docs/img/board-black.jpg" alt="The black board theme"></td>
+    <td><img src="docs/img/board-chalk-worn.jpg" alt="A short worn piece of chalk writing"></td>
+    <td><img src="docs/img/board-chalk-new.jpg" alt="A fresh long piece of chalk writing"></td>
   </tr>
   <tr>
-    <td align="center"><sub>The eraser leaves a faint smudge behind, like a real board</sub></td>
-    <td align="center"><sub>Black board theme: <code>open --theme black</code></sub></td>
+    <td align="center"><sub>Worn down to a stub...</sub></td>
+    <td align="center"><sub>...so a fresh piece comes off the ledge</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/img/board-duster.jpg" alt="The duster wiping the board"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>The duster wipes the board in rows, leaving a faint smudge and chalk dust</sub></td>
   </tr>
 </table>
+
+The ledge, with a different amount of chalk left in each piece:
+
+<p align="center"><img src="docs/img/board-ledge.jpg" alt="Chalk pieces of different lengths and the duster on the ledge" width="720"></p>
 
 ## Install
 
@@ -77,10 +93,10 @@ Claude opens the board, writes what you asked for and says what is on it. It onl
 | `code "npm run dev"` | A monospace chalk line for commands |
 | `box "Remember this"` | Text inside a hand-drawn box |
 | `rule` / `gap` | A wavy divider / blank space |
-| `clear` | The eraser sweeps the board clean |
+| `clear` | The duster wipes the board clean |
 | `open` / `close` / `status` | Open the window, shut it down, check it |
 
-Most commands accept `--color white|yellow|pink|blue|green|orange|red|#hex`, `--size S|M|L`, `--center`, `--fast` (appear instantly) and `--speed 2` (write faster).
+Most commands accept `--color white|yellow|pink|blue|green|orange|red|#hex`, `--size S|M|L`, `--center`, `--fast` (appear instantly, no chalk animation) and `--speed 2` (write faster).
 
 You can also drive it yourself from a terminal:
 
@@ -101,15 +117,17 @@ python3 chalk.py batch <<'EOF'
 EOF
 ```
 
+Within one item, the board writes one colour at a time (for example all the keys in a login box, then all the values), so the chalk is only swapped when it has to be.
+
 ## How it works
 
 ```
 Claude Code ──► chalk.py (CLI) ──► tiny local server ──► board.html in a docked browser window
-                                     127.0.0.1 only        chalk stick, dust, eraser
+                                     127.0.0.1 only        chalk, ledge, duster, dust
 ```
 
 - `chalk.py open` starts a small Python server on a random port on `127.0.0.1`, then opens the board with your Chromium browser in app mode. The window is sized to 38% of your screen width and placed on the right edge. Use `open --width 0.45` for a wider board.
-- Each command sends one item to the server. The board page receives it over a live connection and animates it: glyphs are revealed along the stroke, the chalk stick follows the pen, dust falls, and the page scrolls by itself when the board fills up.
+- Each command sends one item to the server. The board page receives it over a live connection and animates it: letters are revealed along the stroke, the chalk follows the pen, dust falls, and the page scrolls by itself when the board fills up.
 - The sound button at the top right of the board turns on chalk scratching. It is off by default.
 - Fonts (Caveat and JetBrains Mono, both SIL OFL) are bundled, so the board works offline.
 

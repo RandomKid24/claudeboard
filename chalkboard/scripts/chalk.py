@@ -2,7 +2,7 @@
 """
 chalk.py - drive the Chalkboard side panel (stdlib only, Python 3.8+).
 
-  chalk.py open [--theme green|black] [--width 0.38]   open the board on the right of the screen
+  chalk.py open [--width 0.38]                          open the black board on the right of the screen
   chalk.py heading "Login"                              big title with a chalk underline
   chalk.py text "some words"                            handwritten line
   chalk.py kv "Username=admin" "Password=Admin@123"     boxed key / value block (logins, URLs, ports)
@@ -236,8 +236,8 @@ def find_browser():
         if c and os.path.exists(c): return c
     return None
 
-def open_window(port, theme, width_frac):
-    url = f"http://127.0.0.1:{port}/" + ("?theme=black" if theme == "black" else "")
+def open_window(port, width_frac):
+    url = f"http://127.0.0.1:{port}/"
     x, y, w, h = screen_size()
     ww = max(380, int(w * width_frac)); wh = h
     wx = x + w - ww
@@ -255,11 +255,11 @@ def open_window(port, theme, width_frac):
         subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return f"docked right: {ww}x{wh} at {wx},{y}"
 
-def ensure_board(theme="green", width=0.38, wait_client=True):
+def ensure_board(width=0.38, wait_client=True):
     st = start_server()
     info = http(st["port"], "/status")
     if info["clients"] == 0:
-        msg = open_window(st["port"], theme, width)
+        msg = open_window(st["port"], width)
         if wait_client:
             for _ in range(80):
                 time.sleep(0.15)
@@ -311,7 +311,7 @@ def main():
     ap = argparse.ArgumentParser(prog="chalk.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    o = sub.add_parser("open"); o.add_argument("--theme", choices=["green", "black"], default="green"); o.add_argument("--width", type=float, default=0.38)
+    o = sub.add_parser("open"); o.add_argument("--width", type=float, default=0.38)
     for name in ("heading", "text", "code", "box"):
         p = sub.add_parser(name); p.add_argument("text", nargs="+"); add_style(p)
         if name == "heading": p.add_argument("--no-underline", action="store_true")
@@ -326,7 +326,7 @@ def main():
     a = ap.parse_args()
 
     if a.cmd == "open":
-        st, msg = ensure_board(a.theme, a.width)
+        st, msg = ensure_board(a.width)
         print(f"chalkboard ready on port {st['port']}" + (f" ({msg})" if msg else " (already open)")); return
     if a.cmd == "status":
         st = read_state()

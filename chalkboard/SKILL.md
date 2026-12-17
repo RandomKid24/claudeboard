@@ -5,7 +5,7 @@ description: Opens a chalkboard panel docked on the right side of the screen and
 
 # Chalkboard
 
-A real blackboard window, docked to the right side of the user's screen. Whatever you send to it is written live in chalk, letter by letter, with a chalk stick moving across the board, dust, and an eraser for clearing.
+A black chalkboard window docked to the right side of the user's screen. Whatever you send to it is written live in chalk, letter by letter. The chalk stick is drawn in the colour being written, wears down as it writes, and is swapped for a fresh piece from the ledge when it gets too short. `clear` sends a 3D duster across the board.
 
 Everything goes through one script. Python 3 and a Chromium-based browser (Chrome, Edge, Brave or Chromium) are needed. Nothing else to install.
 
@@ -65,6 +65,7 @@ $CB kv "Username=admin" "Password=Admin@123"
 - The sound button (top right of the board) turns chalk scratching on. It is off by default.
 - Everything lives in memory only: nothing written on the board is saved to disk, and closing the board discards it.
 - If no Chromium-based browser exists, it falls back to the default browser as a normal tab, which cannot be docked. Say so.
-- Window size: `$CB open --width 0.45` for a wider board, `--theme black` for a black board.
+- Window size: `$CB open --width 0.45` for a wider board. The board is always black.
+- Each colour change makes the chalk go back to the ledge and pick another piece, so stick to the default colours unless the user asks for colour.
 - Set `CHALKBOARD_BROWSER` to a browser executable name to force a specific browser.
 - Linux needs `xrandr` to find the screen size, otherwise it assumes 1920x1080.
