@@ -1,13 +1,13 @@
 ---
 name: chalkboard
-description: Opens a chalkboard panel docked on the right side of the screen and writes on it in animated chalk handwriting. Use when the user asks for a blackboard or chalkboard, wants things written or shown on the side panel or board, or asks to put logins, passwords, URLs, ports, steps or notes on the board.
+description: Opens a black chalkboard side panel (a split terminal pane on the right, or the Claude Code app's side panel) and writes on it in animated chalk handwriting. Use when the user asks for a blackboard or chalkboard, wants things written or shown on the side panel or board, or asks to put logins, passwords, URLs, ports, steps or notes on the board, or asks you to remember, note down or not forget something and the board is available.
 ---
 
 # Chalkboard
 
-A black chalkboard window docked to the right side of the user's screen. Whatever you send to it is written live in chalk, letter by letter. The chalk stick is drawn in the colour being written, wears down as it writes, and is swapped for a fresh piece from the ledge when it gets too short. `clear` sends a 3D duster across the board.
+A black chalkboard on the right side of the user's screen. It lives in the terminal: a split pane drawn in text, or the Claude Code app's side panel. It never opens a browser window unless asked. Whatever you send to it is written live in chalk, letter by letter. The chalk stick is drawn in the colour being written, wears down as it writes, and is swapped for a fresh piece from the ledge when it gets too short. `clear` sends a duster across the board.
 
-Everything goes through one script. Python 3 and a Chromium-based browser (Chrome, Edge, Brave or Chromium) are needed. Nothing else to install.
+Everything goes through one script. Python 3 is needed. Nothing else to install.
 
 ```
 CB="python3 <this skill folder>/scripts/chalk.py"      # on Windows use: python
@@ -15,11 +15,26 @@ CB="python3 <this skill folder>/scripts/chalk.py"      # on Windows use: python
 
 ## When the user asks for something on the board
 
-1. Run `$CB open` once. It starts the server and docks the board to the right 38% of the screen. Later commands reopen it automatically if it was closed.
+1. Run `$CB open` once. It starts the server and shows the board on the right:
+   - Run from a terminal (tmux, iTerm2, WezTerm, kitty, Windows Terminal, Terminal.app or another terminal): a pane or window with the text board opens on the right and focus stays on the chat.
+   - If the output starts with `APP MODE`, you are inside the Claude Code app and no pane was opened. Show the board in its Browser pane: start the preview entry named `chalkboard` (it is in `.claude/launch.json`, `$CB app-setup` adds it) or open the URL printed in the message in the Browser pane. If you have no way to open it, run `$CB open --mode terminal` instead, or tell the user to press Cmd+Shift+B (Ctrl+Shift+B on Windows) and open that URL.
+   - If the output starts with `TERMINAL PANE FAILED`, follow the instructions in it.
+   Later commands reopen the board automatically if it was closed.
 2. Write what they asked for with the commands below. Commands return instantly and the board animates them in order, so you can send several in a row.
 3. Reply in one short line saying what is on the board. Do not repeat the contents in chat.
 
 Write on the board exactly what the user gave you. Do not add credentials, notes or extras of your own.
+
+## Remember and note requests
+
+If the user says "remember this", "note this down" or "don't forget ..." for themselves, also put a short version on the board. A hook may add a note to the conversation saying so (see the repo README, "Automatic mode"), but do it even without that note when the request is clear.
+
+- Open the board, write a heading, then only the key points. Use `kv` for logins, URLs, ports and IDs.
+- Keep it short: at most 8 lines. Never paste long text onto the board. It is written at about 15 to 20 characters a second, so a paragraph takes a long time.
+- For a big thing to remember, write the condensed version on the board and keep the full detail wherever you save it (memory, a notes file).
+- If the user wants the whole text on the board, send it with `--fast` so it appears at once.
+- Do not use the board for coding or project instructions ("remember to run tests"). Those are for you, not for the board.
+- Mention the board in one short clause. Do not repeat the contents in chat.
 
 ## Commands
 
@@ -34,6 +49,8 @@ Write on the board exactly what the user gave you. Do not add credentials, notes
 | `$CB rule` | Wavy chalk divider line |
 | `$CB gap` | Blank space |
 | `$CB clear` | The eraser sweeps the board clean |
+| `$CB open --mode terminal|app|window` | Force where it shows: terminal pane, Claude Code app panel, or the old Chromium window |
+| `$CB app-setup` | Add the `chalkboard` entry to `.claude/launch.json` for the Claude Code app |
 | `$CB close` | Close the board and stop the server |
 | `$CB status` | Is it running? |
 
@@ -62,10 +79,11 @@ $CB kv "Username=admin" "Password=Admin@123"
 
 - The board scrolls by itself when content passes the bottom.
 - `clear` before starting a new topic, so old notes do not pile up. Do not clear without a reason, because the user may still be reading it.
-- The sound button (top right of the board) turns chalk scratching on. It is off by default.
+- The sound button exists only in the browser version (`window` or the app panel). It is off by default.
 - Everything lives in memory only: nothing written on the board is saved to disk, and closing the board discards it.
-- If no Chromium-based browser exists, it falls back to the default browser as a normal tab, which cannot be docked. Say so.
-- Window size: `$CB open --width 0.45` for a wider board. The board is always black.
+- The terminal board is plain text: truecolor where the terminal supports it, 256 colours otherwise. A pane shows `q` or Ctrl+C to leave.
+- Where it shows is `--mode auto` by default. Set `CHALKBOARD_MODE` to change it for good. `window` opens a Chromium app window (needs Chrome, Edge, Brave or Chromium) and is only for when the user asks for that.
+- Terminal.app cannot split a window, so it gets a narrow window on the right. iTerm2 splits 50/50.
+- Panel width: `$CB open --width 0.45` for a wider board. The board is always black.
 - Each colour change makes the chalk go back to the ledge and pick another piece, so stick to the default colours unless the user asks for colour.
-- Set `CHALKBOARD_BROWSER` to a browser executable name to force a specific browser.
-- Linux needs `xrandr` to find the screen size, otherwise it assumes 1920x1080.
+- The board is on a fixed local port (47830, change with `CHALKBOARD_PORT`) so the Claude Code app can attach to it.

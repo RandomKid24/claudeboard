@@ -2,7 +2,10 @@
 """
 chalk.py - drive the Chalkboard side panel (stdlib only, Python 3.8+).
 
-  chalk.py open [--width 0.38]                          open the black board on the right of the screen
+  chalk.py open [--mode auto|terminal|app|window]       show the black board: a terminal pane on the right,
+                                                        or the Claude Code app's side panel (never a browser by default)
+  chalk.py tui                                          run the terminal renderer in this terminal (q to leave)
+  chalk.py app-setup [--dir PROJECT]                    add the 'chalkboard' entry to PROJECT/.claude/launch.json
   chalk.py heading "Login"                              big title with a chalk underline
   chalk.py text "some words"                            handwritten line
   chalk.py kv "Username=admin" "Password=Admin@123"     boxed key / value block (logins, URLs, ports)
@@ -167,11 +170,20 @@ def alive(st):
 def free_port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
+FIXED_PORT = int(os.environ.get("CHALKBOARD_PORT") or 47830)   # fixed so the Claude Code app can attach to it
+
+def pick_port():
+    s = socket.socket()
+    if os.name != "nt": s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # a just-closed board leaves the port in TIME_WAIT
+    try: s.bind(("127.0.0.1", FIXED_PORT)); return FIXED_PORT
+    except OSError: return free_port()
+    finally: s.close()
+
 def start_server():
     st = read_state()
     if alive(st): return st
     HOME.mkdir(parents=True, exist_ok=True)
-    port = free_port()
+    port = pick_port()
     log = open(LOG, "ab")
     kw = {}
     if os.name == "nt":
@@ -255,15 +267,41 @@ def open_window(port, width_frac):
         subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return f"docked right: {ww}x{wh} at {wx},{y}"
 
-def ensure_board(width=0.38, wait_client=True):
+def open_board(st, mode, width):
+    """Show the board somewhere. Returns (message, waits_for_a_window)."""
+    mode = mode or os.environ.get("CHALKBOARD_MODE") or "auto"
+    if mode == "window":
+        return open_window(st["port"], width), True
+    import launch
+    kind = None
+    if mode in ("auto", "terminal"):
+        kind = launch.detect_terminal()
+        if mode == "terminal" and not kind: kind = "new_window"
+    if kind:
+        argv = [sys.executable, str(Path(__file__).resolve()), "tui"]
+        try:
+            return launch.open_terminal_pane(kind, argv, width, screen_size), True
+        except Exception as e:
+            return (f"TERMINAL PANE FAILED ({e}). Ask the user to run this in a second terminal pane: "
+                    f"{sys.executable} {Path(__file__).resolve()} tui"), False
+    note = launch.setup_app(Path.cwd(), st["port"])
+    url = f"http://127.0.0.1:{st['port']}/"
+    return (f"APP MODE: no terminal was detected, so no window was opened. The board is served at {url} . "
+            f"Show it in the Claude Code app's side panel: use your preview tools to start the 'chalkboard' entry "
+            f"({note}), or open {url} in the Browser pane. If you have no preview or Browser pane tool, run: "
+            f"chalk.py open --mode terminal"), False
+
+def ensure_board(width=0.38, mode=None, quiet=False):
     st = start_server()
     info = http(st["port"], "/status")
     if info["clients"] == 0:
-        msg = open_window(st["port"], width)
-        if wait_client:
+        msg, waits = open_board(st, mode, width)
+        if waits:
             for _ in range(80):
                 time.sleep(0.15)
                 if http(st["port"], "/status")["clients"] > 0: break
+            else:
+                msg += f" (nothing connected yet; if no board appears run: {sys.executable} {Path(__file__).resolve()} tui)"
         return st, msg
     return st, None
 
@@ -312,6 +350,9 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     o = sub.add_parser("open"); o.add_argument("--width", type=float, default=0.38)
+    o.add_argument("--mode", choices=["auto", "terminal", "app", "window"], default=None, help="auto (default): terminal pane if run from a terminal, else the Claude Code app panel; window: a Chromium app window")
+    sub.add_parser("tui")
+    sa = sub.add_parser("app-setup"); sa.add_argument("--dir", default=".")
     for name in ("heading", "text", "code", "box"):
         p = sub.add_parser(name); p.add_argument("text", nargs="+"); add_style(p)
         if name == "heading": p.add_argument("--no-underline", action="store_true")
@@ -325,9 +366,13 @@ def main():
     sub.add_parser("clear"); sub.add_parser("status"); sub.add_parser("close"); sub.add_parser("batch")
     a = ap.parse_args()
 
+    if a.cmd == "tui":
+        st = start_server(); sys.path.insert(0, str(HERE)); import tui; tui.run(st["port"]); return
+    if a.cmd == "app-setup":
+        st = start_server(); import launch; print(launch.setup_app(a.dir, st["port"])); return
     if a.cmd == "open":
-        st, msg = ensure_board(a.width)
-        print(f"chalkboard ready on port {st['port']}" + (f" ({msg})" if msg else " (already open)")); return
+        st, msg = ensure_board(a.width, a.mode)
+        print(f"chalkboard ready on port {st['port']}: " + (msg if msg else "already open")); return
     if a.cmd == "status":
         st = read_state()
         if not alive(st): print("chalkboard: not running"); return
@@ -338,7 +383,8 @@ def main():
         else: print("chalkboard: not running")
         return
 
-    st, _ = ensure_board()
+    st, msg = ensure_board()
+    if msg and msg.startswith(("APP MODE", "TERMINAL PANE FAILED")): print(msg)
     if a.cmd == "batch":
         ops = [json.loads(l) for l in sys.stdin.read().splitlines() if l.strip()]
     else:
