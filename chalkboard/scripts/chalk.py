@@ -12,6 +12,11 @@ chalk.py - drive the Chalkboard side panel (stdlib only, Python 3.8+).
   chalk.py list "one" "two" [--numbered]                bullet / numbered list
   chalk.py code "npm run dev"                           monospace chalk line
   chalk.py box "Important"                              text inside a chalk-drawn box
+  chalk.py todo "a" "b"  /  tick 1 | tick "deploy"       checklist with chalk checkboxes, tick items off later
+  chalk.py table "Name|Role" "ady|admin"                grid, first row is the header
+  chalk.py undo [N]                                     erase the last N things with the duster
+  chalk.py kv "User=a" "Pass=b" --secret Pass           value shown as dots on the board
+  chalk.py copy [KEY]  /  export [--real]               copy a value to the clipboard / print the board as text
   chalk.py rule | gap | clear | status | close
   chalk.py batch                                        JSON-lines ops on stdin (one call, many things)
 
@@ -28,26 +33,75 @@ HOME = Path(os.environ.get("CHALKBOARD_HOME", Path.home() / ".claude" / "chalkbo
 STATE = HOME / "state.json"
 LOG = HOME / "server.log"
 IDLE_EXIT_SECONDS = 45 * 60
+MASK = "\u2022" * 8
 
 # ───────────────────────────── server ─────────────────────────────
 
 class Hub:
     def __init__(self):
         self.ops, self.clients, self.next_id = [], [], 1
+        self.real = {}
         self.lock = threading.Lock()
         self.last_seen = time.time()
         self.stop = threading.Event()
 
+    def _ticked(self):
+        return {(o.get("todo"), o.get("i")) for o in self.ops if o.get("t") == "tick"}
+
+    def _resolve_tick(self, op):
+        ref = str(op.get("ref", "")).strip()
+        if not ref: return "tick needs the item number or some words from its text"
+        todos = [o for o in self.ops if o.get("t") == "todo"]
+        if not todos: return "there is no todo list on the board"
+        if ref.isdigit():
+            t = todos[-1]; i = int(ref) - 1
+            if not 0 <= i < len(t.get("items") or []): return f"item {ref} does not exist (the list has {len(t.get('items') or [])})"
+        else:
+            hit = None
+            for t in reversed(todos):
+                for i, it in enumerate(t.get("items") or []):
+                    if ref.lower() in str(it).lower(): hit = (t, i); break
+                if hit: break
+            if not hit: return f"no todo item matches {ref!r}"
+            t, i = hit
+        if (t["id"], i) in self._ticked(): return f"{ref!r} is already ticked"
+        op["todo"], op["i"] = t["id"], i; op.pop("ref", None)
+        return None
+
     def add(self, op):
+        """returns (id, error)"""
         with self.lock:
+            t = op.get("t")
+            if t == "tick":
+                err = self._resolve_tick(op)
+                if err: return None, err
+            if t == "undo" and not self.ops: return None, "nothing to undo"
             op["id"] = self.next_id; self.next_id += 1
-            if op.get("t") == "clear":
-                self.ops = []
+            if t == "kv":                                   # secret values are masked on the board, the real value stays here
+                for idx, p in enumerate(op.get("pairs") or []):
+                    if isinstance(p, dict) and p.get("secret"):
+                        self.real[(op["id"], idx)] = str(p.get("v", "")); p["v"] = MASK
+            if t == "undo":
+                gone = self.ops.pop()
+                self.real = {k: v for k, v in self.real.items() if k[0] != gone["id"]}
+                op = {"t": "undo", "id": op["id"], "target": gone["id"]}
+            elif t == "clear":
+                self.ops = []; self.real = {}
             else:
                 self.ops.append(op)
             for q in list(self.clients):
                 q.append(("op", op))
-        return op["id"]
+        return op["id"], None
+
+    def export(self, real=False):
+        with self.lock:
+            out = json.loads(json.dumps(self.ops))
+        if real:
+            for o in out:
+                if o.get("t") == "kv":
+                    for idx, p in enumerate(o.get("pairs") or []):
+                        if (o["id"], idx) in self.real: p["v"] = self.real[(o["id"], idx)]
+        return out
 
 hub = Hub()
 
@@ -81,6 +135,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps({"ok": True, "clients": len(hub.clients), "ops": len(hub.ops)}).encode())
         if path == "/events":
             return self._events()
+        if path == "/export":
+            return self._send(200, json.dumps({"ops": hub.export("real=1" in self.path)}).encode())
         self._send(404)
 
     def _events(self):
@@ -121,9 +177,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, b'{"error":"bad json"}')
         if self.path == "/op":
             items = body if isinstance(body, list) else [body]
-            ids = [hub.add(dict(o)) for o in items if isinstance(o, dict) and o.get("t")]
+            ids, errors = [], []
+            for o in items:
+                if isinstance(o, dict) and o.get("t"):
+                    i, err = hub.add(dict(o))
+                    if err: errors.append(err)
+                    else: ids.append(i)
             hub.last_seen = time.time()
-            return self._send(200, json.dumps({"ok": True, "ids": ids}).encode())
+            return self._send(200, json.dumps({"ok": True, "ids": ids, "errors": errors}).encode())
         if self.path == "/quit":
             self._send(200, b'{"ok":true}')
             hub.stop.set()
@@ -305,6 +366,43 @@ def ensure_board(width=0.38, mode=None, quiet=False):
         return st, msg
     return st, None
 
+def to_text(ops):
+    """the board as plain text / markdown"""
+    ticked = {(o.get("todo"), o.get("i")) for o in ops if o.get("t") == "tick"}
+    out = []
+    for o in ops:
+        t = o.get("t")
+        if t == "heading": out += [f"# {o.get('text', '')}", ""]
+        elif t == "text": out.append(str(o.get("text", "")))
+        elif t == "code": out.append("    " + str(o.get("text", "")))
+        elif t == "box": out += ["> " + l for l in str(o.get("text", "")).splitlines()] + [""]
+        elif t == "list":
+            out += [(f"{i + 1}. " if o.get("numbered") else "- ") + str(it) for i, it in enumerate(o.get("items") or [])] + [""]
+        elif t == "todo":
+            out += [f"- [{'x' if (o['id'], i) in ticked else ' '}] {it}" for i, it in enumerate(o.get("items") or [])] + [""]
+        elif t == "kv":
+            out += [f"{p.get('k')}: {p.get('v')}" for p in (o.get("pairs") or []) if p] + [""]
+        elif t == "table":
+            rows = o.get("rows") or []
+            if rows:
+                n = max(len(r) for r in rows); rows = [list(r) + [""] * (n - len(r)) for r in rows]
+                out.append("| " + " | ".join(rows[0]) + " |"); out.append("|" + "---|" * n)
+                out += ["| " + " | ".join(r) + " |" for r in rows[1:]]; out.append("")
+        elif t == "rule": out += ["---", ""]
+        elif t == "gap": out.append("")
+    while out and out[-1] == "": out.pop()
+    return "\n".join(out) + ("\n" if out else "")
+
+def copy_to_clipboard(text):
+    if sys.platform == "darwin": cmds = [["pbcopy"]]
+    elif os.name == "nt": cmds = [["clip"]]
+    else: cmds = [["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]]
+    for c in cmds:
+        if shutil.which(c[0]):
+            try: subprocess.run(c, input=text.encode("utf-8"), check=True, timeout=5); return True
+            except Exception: pass
+    return False
+
 # ───────────────────────────── CLI ─────────────────────────────
 
 def add_style(p, center=True):
@@ -319,9 +417,16 @@ def parse_size(s):
     try: return float(s)
     except ValueError: return s.upper()
 
-def build_op(a):
+def build_ops(a):
     c = a.cmd
+    if c == "tick": return [{"t": "tick", "ref": r} for r in a.refs]
+    if c == "undo": return [{"t": "undo"} for _ in range(a.n)]
     op = {"t": c}
+    if c == "todo": op["items"] = a.items
+    if c == "table":
+        op["rows"] = [[x.strip() for x in r.split(a.sep)] for r in a.rows]; op["header"] = not a.no_header
+        if a.header_color: op["headerColor"] = a.header_color
+        if a.box_color: op["boxColor"] = a.box_color
     if c in ("heading", "text", "code", "box"): op["text"] = " ".join(a.text)
     if c == "list": op["items"] = a.items; op["numbered"] = a.numbered
     if c == "kv":
@@ -329,6 +434,11 @@ def build_op(a):
         for it in a.pairs:
             if "=" not in it: sys.exit(f'kv items must look like "Key=Value", got: {it!r}')
             k, v = it.split("=", 1); pairs.append({"k": k.strip(), "v": v})
+        secret = {x.strip().lower() for x in (a.secret or [])}
+        for p in pairs:
+            if p["k"].lower() in secret: p["secret"] = True
+        miss = secret - {p["k"].lower() for p in pairs}
+        if miss: sys.exit("--secret names a key that is not in the list: " + ", ".join(sorted(miss)))
         op["pairs"] = pairs; op["box"] = not a.no_box
         if a.key_color: op["keyColor"] = a.key_color
         if a.box_color: op["boxColor"] = a.box_color
@@ -341,7 +451,7 @@ def build_op(a):
         if v: op[k] = v
     sz = parse_size(getattr(a, "size", None))
     if sz: op["size"] = sz
-    return op
+    return [op]
 
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--serve":
@@ -360,7 +470,15 @@ def main():
         if name == "box": p.add_argument("--box-color")
     p = sub.add_parser("list"); p.add_argument("items", nargs="+"); p.add_argument("--numbered", action="store_true"); add_style(p, center=False)
     p = sub.add_parser("kv"); p.add_argument("pairs", nargs="+"); p.add_argument("--no-box", action="store_true")
-    p.add_argument("--key-color"); p.add_argument("--box-color"); add_style(p, center=False)
+    p.add_argument("--key-color"); p.add_argument("--box-color"); p.add_argument("--secret", action="append", metavar="KEY", help="show this key's value as dots on the board (repeat for several); `copy` still copies it")
+    add_style(p, center=False)
+    p = sub.add_parser("todo"); p.add_argument("items", nargs="+"); add_style(p, center=False)
+    p = sub.add_parser("tick", help="tick a todo item by number (last list) or by words from its text"); p.add_argument("refs", nargs="+")
+    p = sub.add_parser("undo", help="erase the last thing written"); p.add_argument("n", nargs="?", type=int, default=1)
+    p = sub.add_parser("table"); p.add_argument("rows", nargs="+", help='each row like "Name|Role|Password", the first row is the header')
+    p.add_argument("--sep", default="|"); p.add_argument("--no-header", action="store_true"); p.add_argument("--header-color"); p.add_argument("--box-color"); add_style(p, center=False)
+    p = sub.add_parser("export", help="print the board as plain text (secrets stay masked)"); p.add_argument("--real", action="store_true", help="include secret values")
+    p = sub.add_parser("copy", help="copy a value from the board to the clipboard"); p.add_argument("key", nargs="?")
     sub.add_parser("rule").add_argument("--color")
     g = sub.add_parser("gap"); g.add_argument("n", nargs="?", type=float, default=1)
     sub.add_parser("clear"); sub.add_parser("status"); sub.add_parser("close"); sub.add_parser("batch")
@@ -383,14 +501,37 @@ def main():
         else: print("chalkboard: not running")
         return
 
+    if a.cmd in ("export", "copy"):
+        st = read_state()
+        if not alive(st): sys.exit("chalkboard: not running, nothing on the board")
+        ops = http(st["port"], "/export?real=1")["ops"]
+        if a.cmd == "export":
+            if not a.real:
+                for o in ops:
+                    for p in (o.get("pairs") or []):
+                        if isinstance(p, dict) and p.get("secret"): p["v"] = MASK
+            sys.stdout.write(to_text(ops)); return
+        pairs = [p for o in ops if o.get("t") == "kv" for p in (o.get("pairs") or []) if isinstance(p, dict)]
+        if a.key:
+            hits = [p for p in pairs if p["k"].lower() == a.key.lower()] or [p for p in pairs if a.key.lower() in p["k"].lower()]
+        else:
+            hits = [p for p in pairs if p.get("secret")] or pairs
+        if not hits: sys.exit("nothing to copy" + (f": no key {a.key!r} on the board" if a.key else ""))
+        p = hits[-1]
+        if not copy_to_clipboard(str(p["v"])): sys.exit("no clipboard tool found (pbcopy, clip, wl-copy, xclip or xsel)")
+        print(f"copied {p['k']} to the clipboard"); return
+
     st, msg = ensure_board()
     if msg and msg.startswith(("APP MODE", "TERMINAL PANE FAILED")): print(msg)
     if a.cmd == "batch":
         ops = [json.loads(l) for l in sys.stdin.read().splitlines() if l.strip()]
     else:
-        ops = [build_op(a)]
+        ops = build_ops(a)
     r = http(st["port"], "/op", ops)
-    print(f"chalked {len(r['ids'])} item(s)")
+    for e in r.get("errors") or []: print("chalkboard: " + e, file=sys.stderr)
+    if a.cmd == "undo": print(f"erased {len(r['ids'])} item(s)")
+    else: print(f"chalked {len(r['ids'])} item(s)")
+    if r.get("errors") and not r["ids"]: sys.exit(1)
 
 if __name__ == "__main__":
     main()

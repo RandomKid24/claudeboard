@@ -74,6 +74,7 @@ class State:
     duster = {"active": False, "x": 0.0, "y": 0.0, "u": 0}
     now = 0.0; dt = 0.03; last_active = 0.0; bottom = 0
     ly = 1; mx = 2
+    opy = {}; opprims = {}; todo = {}
 S = State()
 
 # ───────────────────────────── layout ─────────────────────────────
@@ -110,6 +111,11 @@ def box_path(x, y, w, h):
     return p
 
 def layout_op(op):
+    oid = op.get("id"); S.opy[oid] = S.ly
+    out = _layout_op(op); S.opprims[oid] = out
+    return out
+
+def _layout_op(op):
     W, mx = S.W, S.mx
     rnd = random.Random((op.get("id") or 1) * 7919)
     c = col(op.get("color")); out = []; t = op.get("t")
@@ -161,11 +167,54 @@ def layout_op(op):
         for p in pairs:
             vl = wrap(str(p.get("v") if p.get("v") is not None else ""), avail); maxv = max([maxv] + [len(l) for l in vl])
             body.append(text_prim(x0, y, str(p["k"]) + ":", kc, rnd, bold=True))
-            for j, ln in enumerate(vl): body.append(text_prim(vx, y + j, ln, vc, rnd, rate=40.0))
+            pc = shade(vc, .62) if p.get("secret") else vc
+            for j, ln in enumerate(vl):
+                tp = text_prim(vx, y + j, ln, pc, rnd, rate=40.0); tp["key"] = vc; body.append(tp)
             y += max(1, len(vl))
         if box:
             bw = min(W - 2 * mx, vx + maxv + 3 - mx); out.append(stroke_prim(box_path(mx, S.ly, bw, y - S.ly + 1), bc, rnd))
         out.extend(body); S.ly = y + (2 if box else 1)
+    elif t == "todo":
+        rgb = c or COLORS["white"]; bc = COLORS["blue"]; pos = []
+        for it in op.get("items") or []:
+            out.append(text_prim(mx, S.ly, "[ ]", bc, rnd, bold=True)); pos.append((mx + 1, S.ly))
+            for ln in wrap(it, W - 2 * mx - 4): out.append(text_prim(mx + 4, S.ly, ln, rgb, rnd)); S.ly += 1
+        S.todo[op.get("id")] = pos; S.ly += 1
+    elif t == "tick":
+        pos = S.todo.get(op.get("todo")) or []; i = op.get("i", 0)
+        if 0 <= i < len(pos): out.append(text_prim(pos[i][0], pos[i][1], "\u2713", COLORS["green"], rnd, bold=True, rate=10.0))
+    elif t == "table":
+        rows = [[str(x) for x in r] for r in (op.get("rows") or []) if r]
+        if rows:
+            n = max(len(r) for r in rows); rows = [r + [""] * (n - len(r)) for r in rows]
+            header = op.get("header") is not False and len(rows) > 1
+            hc = col(op.get("headerColor")) or COLORS["yellow"]; bc = col(op.get("boxColor")) or COLORS["blue"]; tc = c or COLORS["white"]
+            widths = [max(len(r[i]) for r in rows) + 2 for i in range(n)]
+            while sum(widths) + n + 1 > W - 2 * mx and max(widths) > 5: widths[widths.index(max(widths))] -= 1
+            xs = [mx]
+            for w in widths: xs.append(xs[-1] + w + 1)
+            y0 = S.ly; ys = []; hl = [y0]; y = y0 + 1
+            for i in range(len(rows)):
+                ys.append(y); y += 1
+                if i == 0 and header: hl.append(y); y += 1
+            bottom = y; hl.append(bottom)
+            def joint(x, yy):
+                if yy == y0: return "\u256d" if x == mx else "\u256e" if x == xs[-1] else "\u252c"
+                if yy == bottom: return "\u2570" if x == mx else "\u256f" if x == xs[-1] else "\u2534"
+                return "\u251c" if x == mx else "\u2524" if x == xs[-1] else "\u253c"
+            path = []; seen = set()
+            for hy in hl:
+                for x in range(mx, xs[-1] + 1): path.append((x, hy, joint(x, hy) if x in xs else "\u2500")); seen.add((x, hy))
+            for vx in xs:
+                for yy in range(y0, bottom + 1):
+                    if (vx, yy) not in seen: path.append((vx, yy, "\u2502"))
+            out.append(stroke_prim(path, bc, rnd))
+            for ri, r in enumerate(rows):
+                for ci, cell in enumerate(r):
+                    inner = widths[ci] - 2
+                    if len(cell) > inner: cell = cell[:max(1, inner - 1)] + "\u2026"
+                    if cell: out.append(text_prim(xs[ci] + 2, ys[ri], cell, hc if (header and ri == 0) else tc, rnd, bold=(header and ri == 0)))
+            S.ly = bottom + 2
     elif t == "rule":
         out.append(stroke_prim([(mx + k, S.ly, "─" if k % 11 else "╌") for k in range(W - 2 * mx)], c or COLORS["white"], rnd, rate=140.0)); S.ly += 2
     elif t == "gap":
@@ -185,7 +234,7 @@ def commit(p):
     if p["cells"]: S.bottom = max(S.bottom, max(c[1] for c in p["cells"]) + 1)
 
 def relayout():
-    S.ly = 1; S.ink = {}; S.bottom = 0; S.prims = []
+    S.ly = 1; S.ink = {}; S.bottom = 0; S.prims = []; S.opy = {}; S.opprims = {}; S.todo = {}
     for op in S.ops:
         for p in layout_op(op): S.prims.append(p); commit(p)
 
@@ -326,6 +375,51 @@ def g_clear(sp):
         yield
     d["active"] = False; S.ink = {}; S.bottom = 0
 
+def g_dmove(tx, ty, dur, u0, u1):
+    d = S.duster; sx, sy = d["x"], d["y"]; t0 = S.now
+    while True:
+        f = clamp((S.now - t0) / dur, 0, 1); e = ease(f)
+        d["active"] = True; d["u"] = u1 if f > .3 else u0
+        d["x"] = lerp(sx, tx, e); d["y"] = lerp(sy, ty, e) - math.sin(f * math.pi) * 3
+        if f >= 1: return
+        yield
+
+def g_erase(prims, sp):
+    """undo: the duster rubs out just the cells of the last item"""
+    cells = {(x, y): (ch, rgb, bold) for p in prims for (x, y, ch, rgb, bold) in p["cells"] if ch != " "}
+    if not cells: return
+    if S.hand: yield from g_stow()
+    xs = [k[0] for k in cells]; ys = [k[1] for k in cells]; x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    ew = int(clamp(S.W // 3, 14, 26)); eh = 4; step = 3; W = S.W
+    tgt = S.scroll
+    if y1 - tgt > S.bh - 3: tgt = y1 - (S.bh - 4)
+    if y0 - 1 < tgt: tgt = max(0, y0 - 1)
+    S.scroll = float(max(0, int(tgt))); sc = int(S.scroll); d = S.duster; rx, ry = duster_rest()
+    lo = max(0, x0 - 2); hi = max(lo, min(W - ew, x1 + 1)); rows = max(1, int(math.ceil((y1 - y0 + 2) / step)))
+    d["x"], d["y"] = rx, ry
+    yield from g_dmove(float(lo), float(y0 - 1 - sc), .45 / sp, 0, 1)
+    rate = 70.0 * sp; last = None
+    for row in range(rows):
+        ey = y0 - 1 + row * step; dr = 1 if row % 2 == 0 else -1; span = max(1, hi - lo); t0 = S.now; dur = span / rate + .05
+        while True:
+            f = clamp((S.now - t0) / dur, 0, 1); ex = lo + (f if dr == 1 else 1 - f) * span
+            d["x"] = ex; d["y"] = float(ey - sc); d["u"] = 1
+            pv = last if last is not None else ex
+            a, b = int(min(ex, pv)), int(max(ex, pv)) + ew + 1
+            for yy in range(ey, ey + eh):
+                for xx in range(a, min(b, W)):
+                    v = cells.get((xx, yy))
+                    if v is not None and S.ink.get((xx, yy)) == v:
+                        if random.random() < .3: S.ghost[(xx, yy)] = 0.0
+                        del S.ink[(xx, yy)]
+            last = ex
+            if random.random() < .9: spawn_dust(ex + random.uniform(0, ew), ey + eh - 1 + random.random() * 2, 2)
+            if f >= 1: break
+            yield
+        last = None
+    yield from g_dmove(rx, ry, .5 / sp, 1, 0)
+    d["active"] = False; S.bottom = max([k[1] for k in S.ink] or [-1]) + 1
+
 # ───────────────────────────── drawing ─────────────────────────────
 
 BLANK = (" ", None, BOARD_BG, False)
@@ -369,6 +463,11 @@ def compose():
         sy = y - sc
         if 0 <= sy < bh and 0 <= x < W and fr[sy][x][0] == " ":
             fr[sy][x] = ("·", shade((150, 150, 150), 1 - age / 2.4), BOARD_BG, False)
+    hint = " q quit   j/k scroll "
+    if W >= 44:
+        for i, ch in enumerate(hint): fr[H - 1][W - len(hint) - 1 + i] = (ch, (92, 96, 104), LEDGE_FACE, False)
+    if sc > 0: fr[0][W - 2] = ("\u25b2", (120, 124, 130), BOARD_BG, False)
+    if S.bottom - sc > bh: fr[bh - 1][W - 2] = ("\u25bc", (120, 124, 130), BOARD_BG, False)
     # shelf: chalk lying on the ledge, tossed stubs, duster
     dw, sp, fw = geom()
     for s in S.slots:
@@ -440,6 +539,10 @@ def handle_event(ev, data):
         op = json.loads(data)
         if op.get("t") == "clear":
             S.queue.append({"clear": True}); S.ops = []; S.ly = 1; return
+        if op.get("t") == "undo":
+            tid = op.get("target"); ps = S.opprims.pop(tid, [])
+            S.ops = [o for o in S.ops if o.get("id") != tid]; S.ly = S.opy.pop(tid, S.ly)
+            S.queue.append({"erase": ps}); return
         S.ops.append(op); ps = layout_op(op); S.prims.extend(ps)
         if op.get("fast"):
             for p in ps: commit(p)
@@ -463,7 +566,8 @@ def step_frame(now, dt):
     S.now, S.dt = now, dt
     if S.cur is None and S.queue:
         p = S.queue.pop(0)
-        S.cur = g_clear(speed_now()) if p.get("clear") else (g_prim(p, speed_now()) if p.get("cells") else None)
+        S.cur = (g_clear(speed_now()) if p.get("clear") else g_erase(p["erase"], speed_now()) if "erase" in p
+                 else g_prim(p, speed_now()) if p.get("cells") else None)
     elif S.cur is None and S.hand and now - S.last_active > 1.8:
         S.cur = g_stow()
     if S.cur is not None:
@@ -516,6 +620,19 @@ def run(port):
             if fd is not None and select is not None and select.select([sys.stdin], [], [], 0)[0]:
                 ch = sys.stdin.read(1)
                 if ch in ("q", "Q", "\x03"): break
+                if ch == "\x1b" and select.select([sys.stdin], [], [], 0.02)[0]:
+                    seq = sys.stdin.read(1)
+                    if seq in ("[", "O"):
+                        seq += sys.stdin.read(1) if select.select([sys.stdin], [], [], 0.02)[0] else ""
+                        if seq[-1] in "56" and select.select([sys.stdin], [], [], 0.02)[0]: sys.stdin.read(1)
+                    ch = {"[A": "k", "[B": "j", "[5": "\x15", "[6": "\x04"}.get(seq, "")
+                top = max(0, S.bottom - (S.bh - 2))
+                if ch == "k": S.scroll = max(0.0, S.scroll - 3)
+                elif ch == "j": S.scroll = min(float(top), S.scroll + 3)
+                elif ch == "\x15": S.scroll = max(0.0, S.scroll - (S.bh - 2))
+                elif ch == "\x04": S.scroll = min(float(top), S.scroll + (S.bh - 2))
+                elif ch == "g": S.scroll = 0.0
+                elif ch == "G": S.scroll = float(top)
             step_frame(now - t0, dt)
             fr = compose(); out.write(paint(fr, prev)); out.flush(); prev = fr
             time.sleep(max(0, 1 / 30 - (time.time() - now)))

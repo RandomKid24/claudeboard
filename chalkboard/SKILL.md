@@ -46,6 +46,12 @@ If the user says "remember this", "note this down" or "don't forget ..." for the
 | `$CB list "step one" "step two" --numbered` | Bullets, or numbers with `--numbered` |
 | `$CB code "npm run dev"` | Monospace chalk line for commands |
 | `$CB box "Remember this"` | Text inside a chalk-drawn box |
+| `$CB todo "Deploy" "Run tests"` | Checklist with chalk checkboxes |
+| `$CB tick 2` or `$CB tick "deploy"` | Chalk tick in a todo box: by item number (last list) or words from its text |
+| `$CB table "Name\|Role\|Pass" "ady\|admin\|x1"` | Chalk grid, first row is the header (`--no-header`, `--sep ";"`) |
+| `$CB undo` / `$CB undo 3` | The duster rubs out just the last thing(s) written |
+| `$CB export` | Print the board as plain text / markdown (to save it or paste it somewhere) |
+| `$CB copy Password` | Copy a value from a `kv` block to the user's clipboard |
 | `$CB rule` | Wavy chalk divider line |
 | `$CB gap` | Blank space |
 | `$CB clear` | The eraser sweeps the board clean |
@@ -55,6 +61,8 @@ If the user says "remember this", "note this down" or "don't forget ..." for the
 | `$CB status` | Is it running? |
 
 Styling flags on most commands: `--color white|yellow|pink|blue|green|orange|red|#hex`, `--size S|M|L`, `--center`, `--fast` (appear instantly), `--speed 2` (write faster).
+
+Hiding values: `kv ... --secret Password` shows that value as dots on the board, while `copy Password` still copies the real one and `export` keeps it masked (`export --real` shows it). Only do this when the user asks to hide something, for example because they are sharing their screen. Otherwise write exactly what they gave you.
 
 `kv` takes `"Key=Value"` pairs. Only the first `=` splits, so values may contain `=`. Wrap each pair in quotes. Use single quotes in bash if a value contains `$` or `!`.
 
@@ -66,6 +74,13 @@ $CB batch <<'EOF'
 {"t":"kv","pairs":[{"k":"URL","v":"https://app.example.com"},{"k":"Username","v":"admin"},{"k":"Password","v":"Admin@123"}]}
 EOF
 ```
+
+## Working with the board
+
+- Wrong thing on the board? `undo` instead of `clear`, so the rest stays.
+- Steps the user will do one by one: write a `todo`, then `tick` each one as it is done. Keep going on the same list instead of writing a new one.
+- Rows of data (users, servers, ports): use `table`, not many `text` lines.
+- The terminal board scrolls with j/k or the arrow keys when the user wants to look back.
 
 ## Example: "put the login and password on the board"
 

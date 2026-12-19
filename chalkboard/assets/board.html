@@ -159,8 +159,8 @@ function wavy(x0, x1, y, seed, amp = 1.7) {
   for (let i = 0; i <= n; i++) pts.push([x0 + (x1 - x0) * i / n, y + Math.sin(i * .9 + ph) * amp + (r() - .5) * 1.5 - i / n * 2.5]);
   return pts;
 }
-function roundBox(x, y, w, h, seed) {
-  const r = rng(seed), rad = 12, pts = [], J = () => (r() - .5) * 2.2;
+function roundBox(x, y, w, h, seed, rad = 12) {
+  const r = rng(seed), pts = [], J = () => (r() - .5) * 2.2;
   const side = (ax, ay, bx, by) => { const n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / 14));
     for (let i = 1; i <= n; i++) pts.push([ax + (bx - ax) * i / n + J(), ay + (by - ay) * i / n + J()]); };
   const arc = (cx, cy, a0) => { for (let i = 1; i <= 4; i++) { const a = a0 + (Math.PI / 2) * i / 4; pts.push([cx + Math.cos(a) * rad + J() * .5, cy + Math.sin(a) * rad + J() * .5]); } };
@@ -169,7 +169,7 @@ function roundBox(x, y, w, h, seed) {
   side(x + w, y + rad, x + w, y + h - rad); arc(x + w - rad, y + h - rad, 0);
   side(x + w - rad, y + h, x + rad, y + h); arc(x + rad, y + h - rad, Math.PI / 2);
   side(x, y + h - rad, x, y + rad);        arc(x + rad, y + rad, Math.PI);
-  side(x + rad, y, x + rad + 18, y + 1.5);               // overshoot like a real hand
+  side(x + rad, y, x + rad + Math.min(18, w * .4), y + 1.5);               // overshoot like a real hand
   return pts;
 }
 
@@ -208,7 +208,9 @@ function makeText(line, fam, size, color, x, y, seed) {
 }
 const sizeMul = s => s === 'S' ? .8 : s === 'L' ? 1.25 : (typeof s === 'number' && s > 0.3 && s < 4 ? s : 1);
 
-function layoutOp(op) {
+const opY = new Map(), opPrims = new Map(), todoPos = new Map();
+function layoutOp(op) { opY.set(op.id, L.y); const out = _layoutOp(op); opPrims.set(op.id, out); return out; }
+function _layoutOp(op) {
   const {W, mx, base} = M, out = [], seed = (op.id || 1) * 131, ink2 = col(op.color);
   let n = 0; const sd = () => seed + (n++) * 17;
   const lineH = s => s * 1.18;
@@ -277,6 +279,47 @@ function layoutOp(op) {
       if (box) { const bx = mx - 6, bw = Math.min(W - 2 * mx + 12, vx + maxV + 26 - bx); out.push(makeStroke(roundBox(bx, L.y + 2, bw, y - L.y + 8, sd()), bc, 3, sd())); }
       out.push(...body); L.y = y + (box ? 30 : 8); break;
     }
+    case 'todo': {
+      const size = Math.round(base * sizeMul(op.size)), color = ink2 || COLORS.white, font = handFont(size), bs = Math.round(size * .66), ind = Math.round(size * 1.15), pos = [];
+      (op.items || []).forEach(it => {
+        const lines = wrap(it, font, W - 2 * mx - ind), by = L.y + size * .92 + 3 - bs;
+        out.push(makeStroke(roundBox(mx, by, bs, bs, sd(), 4), COLORS.blue, 2.6, sd())); pos.push({x: mx, y: by, s: bs});
+        lines.forEach(ln => { out.push(makeText(ln, 'hand', size, color, mx + ind, L.y + size * .92, sd())); L.y += lineH(size); });
+        L.y += size * .08;
+      });
+      L.y += size * .3; todoPos.set(op.id, pos); break;
+    }
+    case 'tick': {
+      const b = (todoPos.get(op.todo) || [])[op.i];
+      if (b) { const s = b.s, P = [[.12, .55], [.4, .86], [.62, .45], [1.02, -.32]].map(([a, c]) => [b.x + s * a, b.y + s * c]);
+        const pts = []; for (let k = 0; k < P.length - 1; k++) for (let j = 0; j < 4; j++) pts.push([lerp(P[k][0], P[k + 1][0], j / 4), lerp(P[k][1], P[k + 1][1], j / 4)]);
+        pts.push(P[P.length - 1]); out.push(makeStroke(pts, COLORS.green, 4.2, sd())); }
+      break;
+    }
+    case 'table': {
+      const rows = (op.rows || []).filter(r => r && r.length).map(r => r.map(String)); if (!rows.length) break;
+      const n = Math.max(...rows.map(r => r.length)); rows.forEach(r => { while (r.length < n) r.push(''); });
+      const header = op.header !== false && rows.length > 1;
+      const hs = Math.round(base * .84 * sizeMul(op.size)), bsz = Math.round(hs * .82), hfont = handFont(hs), bfont = monoFont(bsz);
+      const hc = col(op.headerColor) || COLORS.yellow, tc = ink2 || COLORS.white, bc = col(op.boxColor) || COLORS.blue, padX = 14, rowH = Math.round(hs * 1.3);
+      const fontOf = ri => (header && ri === 0) ? hfont : bfont;
+      let cw = []; for (let i = 0; i < n; i++) cw.push(Math.max(...rows.map((r, ri) => mw(fontOf(ri), r[i]))) + 2 * padX);
+      const avail = W - 2 * mx, tot = cw.reduce((a, b) => a + b, 0); if (tot > avail) cw = cw.map(w => Math.max(54, w * avail / tot));
+      const xs = [mx]; cw.forEach(w => xs.push(xs[xs.length - 1] + w));
+      const top = L.y + 8, hgap = header ? 8 : 0, th = rows.length * rowH + hgap, tw = xs[n] - mx;
+      const ry = ri => top + ri * rowH + (header && ri > 0 ? hgap : 0);
+      const line = (ax, ay, bx, by) => { const k = Math.max(2, Math.round(Math.hypot(bx - ax, by - ay) / 14)), r = rng(sd()), p = [];
+        for (let j = 0; j <= k; j++) p.push([lerp(ax, bx, j / k) + (r() - .5) * 1.6, lerp(ay, by, j / k) + (r() - .5) * 1.6]); return p; };
+      out.push(makeStroke(roundBox(mx, top, tw, th, sd(), 7), bc, 3, sd()));
+      if (header) out.push(makeStroke(line(mx, top + rowH + hgap / 2, xs[n], top + rowH + hgap / 2), bc, 2.6, sd()));
+      for (let i = 1; i < n; i++) out.push(makeStroke(line(xs[i], top, xs[i], top + th), bc, 2.6, sd()));
+      rows.forEach((r, ri) => r.forEach((cell, ci) => {
+        const f = fontOf(ri), maxW = cw[ci] - 2 * padX; let t = cell;
+        if (mw(f, t) > maxW) { while (t.length > 1 && mw(f, t + '\u2026') > maxW) t = t.slice(0, -1); t += '\u2026'; }
+        if (t) out.push(makeText(t, (header && ri === 0) ? 'hand' : 'mono', (header && ri === 0) ? hs : bsz, (header && ri === 0) ? hc : tc, xs[ci] + padX, ry(ri) + rowH * .5 + ((header && ri === 0) ? hs * .4 : bsz * .34), sd()));
+      }));
+      L.y = top + th + 34; break;
+    }
     case 'rule': { out.push(makeStroke(wavy(mx, W - mx, L.y + 14, sd(), 2.2), col(op.color) || COLORS.white, 2.8, sd())); L.y += 34; break; }
     case 'gap': L.y += base * 0.6 * (op.n || 1); break;
   }
@@ -284,7 +327,7 @@ function layoutOp(op) {
 }
 function layoutReset() { L.y = M.top; }
 function relayoutAll() {
-  M = metrics(); layoutReset(); allPrims = [];
+  M = metrics(); layoutReset(); allPrims = []; opY.clear(); opPrims.clear(); todoPos.clear();
   for (const op of ops) allPrims.push(...layoutOp(op));
   setHeight(neededH()); committed = allPrims.slice(); redrawAll();
 }
@@ -567,6 +610,61 @@ function clearSteps(sp) {
   return st;
 }
 
+/* undo: the duster rubs out just the last item */
+function dmove(from, to, dur, u0, u1, rot0, rot1, onDone) {
+  return t0 => ({step(t) {
+    const f = clamp((t - t0) / dur, 0, 1), e = ease(f), arc = Math.sin(f * Math.PI) * 26;
+    duster.active = true; duster.x = lerp(from().x, to().x, e); duster.y = lerp(from().y, to().y, e) - arc; duster.u = lerp(u0, u1, e); duster.rot = lerp(rot0, rot1, e);
+    if (f >= 1 && onDone) onDone(); return f >= 1;
+  }});
+}
+function primBox(ps) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const p of ps) {
+    if (p.k === 'text') { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x + p.w); y0 = Math.min(y0, p.y - p.size * .95); y1 = Math.max(y1, p.y + p.size * .4); }
+    else if (p.k === 'stroke') for (const q of p.pts) { x0 = Math.min(x0, q[0] - 6); x1 = Math.max(x1, q[0] + 6); y0 = Math.min(y0, q[1] - 6); y1 = Math.max(y1, q[1] + 6); }
+  }
+  return {x0, y0, x1, y1};
+}
+let _etmp = null;
+function eraseSteps(prims, sp) {
+  const st = [];
+  if (hand) st.push(...stowSteps());
+  if (!prims.length) return st;
+  const w = scroller.clientWidth, vh = scroller.clientHeight, bb = primBox(prims), ew = clamp(w * .26, 110, 180), eh = 98, rowStep = 70;
+  const y0 = bb.y0 - 12, y1 = bb.y1 + 10;
+  let lo = clamp(bb.x0 - 12, 0, w - ew), hi = clamp(bb.x1 + 12 - ew, lo, w - ew); if (hi - lo < 40) hi = Math.min(w - ew, lo + 40);
+  const rows = Math.max(1, Math.ceil((y1 - y0 - eh * .7) / rowStep) + 1), rowDur = (hi - lo) / (1.5 * sp) + 170;
+  const pos = (row, f) => { const dir = row % 2 === 0 ? 1 : -1; return [lo + (dir === 1 ? f : 1 - f) * (hi - lo), y0 - eh * .3 + row * rowStep, dir]; };
+  st.push(act(() => { if (y0 < scroller.scrollTop + 10 || y1 > scroller.scrollTop + vh - 60) scroller.scrollTop = Math.max(0, y0 - 40); }, 0));
+  const startC = () => { const [ex, ey] = pos(0, 0); return {x: ex + ew / 2, y: ey + eh / 2 - scroller.scrollTop}; };
+  st.push(t => dmove(dusterRest, startC, 480 / sp, 0, 1, 0, .04)(t));
+  let last = null, started = false; const swept = [];
+  st.push(t0 => { const total = rows * rowDur; return {step(t) {
+    if (!started) {                       // from here the item lives on the top layer, so the board keeps everything else and the duster rubs only this away
+      started = true; gctx.save(); gctx.beginPath(); gctx.rect(bb.x0 - 8, bb.y0 - 10, bb.x1 - bb.x0 + 16, bb.y1 - bb.y0 + 20); gctx.clip();
+      gctx.globalAlpha = .16; if ('filter' in gctx) gctx.filter = 'blur(4px)'; gctx.drawImage(ink, 0, 0, ink.width / DPR, ink.height / DPR); gctx.restore();
+      committed = committed.filter(p => !prims.includes(p)); redrawAll();
+    }
+    const el = Math.min(t - t0, total), row = Math.min(rows - 1, Math.floor(el / rowDur)), f = (el - row * rowDur) / rowDur;
+    const [ex, ey, dir] = pos(row, ease(clamp(f, 0, 1)));
+    const px = (last && last[1] === ey) ? last[0] : ex; swept.push({x: Math.min(px, ex) - 6, y: ey, w: Math.abs(ex - px) + ew + 12, h: eh}); last = [ex, ey];
+    const oy = scroller.scrollTop;
+    if (!_etmp) _etmp = document.createElement('canvas');
+    if (_etmp.width !== fx.width || _etmp.height !== fx.height) { _etmp.width = fx.width; _etmp.height = fx.height; }
+    const tc = _etmp.getContext('2d'); tc.setTransform(1, 0, 0, 1, 0, 0); tc.clearRect(0, 0, _etmp.width, _etmp.height); tc.setTransform(DPR, 0, 0, DPR, 0, 0);
+    for (const p of prims) drawPrimInstant(tc, p, oy);
+    tc.globalCompositeOperation = 'destination-out'; tc.fillStyle = '#000'; for (const r of swept) tc.fillRect(r.x, r.y - oy, r.w, r.h);
+    fctx.drawImage(_etmp, 0, 0, fx.width / DPR, fx.height / DPR);
+    duster.active = true; duster.u = 1; duster.x = ex + ew / 2; duster.y = ey + eh / 2 - oy + Math.sin(t / 70) * 1.6; duster.rot = dir * .045 + Math.sin(t / 160) * .012;
+    if (Math.random() < .8) spawnCloud(ex + ew * (dir === 1 ? .4 : 0), ey + eh * .55 - oy, ew * .6, 2);
+    return t - t0 >= total + 40;
+  }}; });
+  st.push(t => { const fx0 = duster.x, fy0 = duster.y, r0 = duster.rot; return dmove(() => ({x: fx0, y: fy0}), dusterRest, 520 / sp, 1, 0, r0, 0, () => { duster.active = false; })(t); });
+  st.push(act(() => { _bottom = 0; committed.forEach(p => { _bottom = Math.max(_bottom, primBox([p]).y1); }); }, 0));
+  return st;
+}
+
 /* ───────────── frame loop ───────────── */
 let lastT = 0, lastActive = 0, _bottom = 0;
 function frame(t) {
@@ -578,6 +676,7 @@ function frame(t) {
   if (!cur && queue.length) {
     const p = queue.shift();
     if (p.k === 'clear') cur = {prim: p, steps: clearSteps(speedNow()), i: 0, a: null};
+    else if (p.k === 'erase') cur = {prim: p, steps: eraseSteps(p.prims, speedNow()), i: 0, a: null};
     else if (p.fast) commitPrim(p);
     else cur = {prim: p, steps: primSteps(p, (p.speed || 1) * speedNow()), i: 0, a: null};
   } else if (!cur && hand && t - lastActive > 1800) cur = {prim: null, steps: stowSteps(), i: 0, a: null};
@@ -590,7 +689,7 @@ function frame(t) {
     if (d) { cur.a = null; cur.i++; continue; }
     break;
   }
-  if (cur && cur.i >= cur.steps.length) { if (cur.prim && cur.prim.k !== 'clear') commitPrim(cur.prim); cur = null; }
+  if (cur && cur.i >= cur.steps.length) { if (cur.prim && cur.prim.k !== 'clear' && cur.prim.k !== 'erase') commitPrim(cur.prim); cur = null; }
   if (cur || queue.length) lastActive = t;
   if (writing) followTip(tip.y);
 
@@ -621,6 +720,12 @@ function groupByColor(ps) {            // write one colour at a time so the chal
 }
 function onOp(op) {
   if (op.t === 'clear') { queue.push({k: 'clear'}); ops = []; M = metrics(); layoutReset(); return; }
+  if (op.t === 'undo') {
+    const ps = opPrims.get(op.target) || []; opPrims.delete(op.target);
+    ops = ops.filter(o => o.id !== op.target); allPrims = allPrims.filter(p => !ps.includes(p));
+    if (opY.has(op.target)) L.y = opY.get(op.target); opY.delete(op.target);
+    queue.push({k: 'erase', prims: ps}); return;
+  }
   M = M.W ? M : metrics();
   ops.push(op); const ps = layoutOp(op); allPrims.push(...ps);
   const need = neededH(); if (need > curH) setHeight(need);

@@ -136,13 +136,61 @@ This adds a small [Claude Code hook](https://code.claude.com/docs/en/hooks) to `
 | `kv "Username=admin" "Password=Admin@123"` | Chalk-drawn box with keys and values, for logins, URLs, ports and IDs |
 | `text "Open the admin page first"` | A handwritten line |
 | `list "one" "two" --numbered` | Bullets, or numbers with `--numbered` |
+| `todo "Deploy" "Run tests"` | A checklist with chalk checkboxes |
+| `tick 2` / `tick "deploy"` | Chalk draws a green tick in the box (by number, or by words from the item) |
+| `table "Name\|Role" "ady\|admin"` | A chalk grid, the first row is the header |
 | `code "npm run dev"` | A monospace chalk line for commands |
 | `box "Remember this"` | Text inside a hand-drawn box |
 | `rule` / `gap` | A wavy divider / blank space |
-| `clear` | The duster wipes the board clean |
-| `open` / `close` / `status` | Open the window, shut it down, check it |
+| `undo` / `undo 3` | The duster rubs out just the last thing(s), the rest stays |
+| `clear` | The duster wipes the whole board clean |
+| `export` | Print the board as plain text / markdown |
+| `copy Password` | Copy a value from the board to your clipboard |
+| `open` / `close` / `status` | Show the board, shut it down, check it |
 
 Most commands accept `--color white|yellow|pink|blue|green|orange|red|#hex`, `--size S|M|L`, `--center`, `--fast` (appear instantly, no chalk animation) and `--speed 2` (write faster).
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/board-features.jpg" alt="A todo list with ticks, a table and a login box with a hidden token on the black board"></td>
+    <td width="50%"><img src="docs/img/board-undo.jpg" alt="The duster rubbing out one tick while the rest of the board stays"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Todo with ticks, a table and a hidden value</sub></td>
+    <td align="center"><sub><code>undo</code> rubs out only the last item</sub></td>
+  </tr>
+</table>
+
+### Todo lists
+
+```bash
+chalk.py todo "Back up the database" "Run migrations" "Restart the server"
+chalk.py tick 1                 # item number in the last list
+chalk.py tick migrations        # or some words from the item
+```
+
+Each tick is drawn by the chalk, in green, inside the box. Ticks come back after a restart of the board because they are part of what is on it.
+
+### Hide a secret, copy it, export it
+
+```bash
+chalk.py kv "URL=app.beforth.in" "Token=s3cret-token-9" --secret Token   # the board shows ••••••••
+chalk.py copy Token      # puts the real value on your clipboard, never prints it
+chalk.py export          # the board as markdown, secrets stay masked
+chalk.py export --real   # the same with the real values
+```
+
+This is for screen sharing. The real value only lives in the local server's memory, like everything else on the board. `copy` uses `pbcopy` (macOS), `clip` (Windows), or `wl-copy` / `xclip` / `xsel` (Linux).
+
+### Fix mistakes without wiping everything
+
+`undo` sends the duster to just the last item (a tick, a table, a login box) and rubs it out. `undo 3` does three. `clear` is still the whole board.
+
+### In the terminal board
+
+<p align="center"><img src="docs/img/terminal-features.jpg" alt="The terminal board with a todo list, a table and a login box with a hidden token" width="420"></p>
+
+The board has `q` to quit and `j` / `k`, the arrow keys, PgUp / PgDn or `g` / `G` to scroll back through a long board. A small arrow at the top or bottom right shows there is more. Resize the pane and it re-lays out.
 
 You can also drive it yourself from a terminal:
 
